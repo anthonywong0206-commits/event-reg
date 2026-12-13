@@ -1132,3 +1132,13 @@ html[data-mobile-layout="true"] .mobile-home-top-tabs { display: grid; }
 
 /* Sub-activity overlap exemption */
 .sub-activity-overlap-exempt{display:flex;align-items:flex-start;gap:8px;max-width:230px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface-soft);cursor:pointer}.sub-activity-overlap-exempt input{margin-top:3px}.sub-activity-overlap-exempt span{display:grid;gap:2px}.sub-activity-overlap-exempt strong{font-size:11px}.sub-activity-overlap-exempt small{font-size:9px;line-height:1.35;color:var(--muted)}
+
+
+/* Per-event registration clear: password, then two explicit confirmations. */
+.clear-registrations-modal{width:min(570px,100%);max-height:min(90vh,750px);overflow-y:auto}
+.clear-registrations-warning{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;margin:0 0 20px;background:#fff6f3;border:1px solid #ffd6c7;border-radius:13px;color:#842b25}
+.clear-registrations-warning>svg{flex-shrink:0;width:23px;height:23px;margin-top:3px}
+.clear-registrations-warning p{margin:6px 0 0;line-height:1.7;font-size:.9rem}
+.clear-registrations-confirm-text{margin:0 0 20px;line-height:1.75}
+.clear-registrations-error{color:#b42318;font-weight:600;margin:8px 0 12px}
+@media(max-width:640px){.clear-registrations-modal{padding:18px}.clear-registrations-modal .admin-modal-actions{display:flex;flex-wrap:wrap}}
