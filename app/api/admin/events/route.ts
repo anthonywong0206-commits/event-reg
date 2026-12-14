@@ -64,6 +64,9 @@ export async function POST(request: Request) {
           is_active: session.is_active,
           sub_activity_name: null,
           sub_activity_key: null,
+          registration_cutoff_at: session.registration_cutoff_at ?? null,
+          deadline_rule: session.deadline_rule,
+          deadline_offset_hours: session.deadline_offset_hours,
         })));
         if (sessionError) throw sessionError;
       }

@@ -3,7 +3,7 @@
 import { FormEvent, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, CalendarDays, CalendarPlus, Clock3, ImageUp, KeyRound, LoaderCircle, Plus, RefreshCw, Save, Trash2, Zap } from "lucide-react";
-import type { CustomRegistrationField, CustomRegistrationFieldType, EventRecord, EventSessionRecord, RegistrationMethod } from "@/lib/types";
+import type { CustomRegistrationField, CustomRegistrationFieldType, DeadlineRule, EventRecord, EventSessionRecord, RegistrationMethod } from "@/lib/types";
 import { prepareImageForUpload, readJsonResponse } from "@/lib/client-image-upload";
 
 function localInput(value?: string | null) {
@@ -29,7 +29,7 @@ function hongKongSessionIso(sessionDate: string, time: string) {
   return new Date(`${sessionDate}T${time}:00+08:00`).toISOString();
 }
 
-type SessionDraft = Pick<EventSessionRecord, "id" | "session_date" | "start_at" | "end_at" | "capacity" | "confirmed_count" | "sort_order" | "is_active" | "sub_activity_name" | "sub_activity_key">;
+type SessionDraft = Pick<EventSessionRecord, "id" | "session_date" | "start_at" | "end_at" | "capacity" | "confirmed_count" | "sort_order" | "is_active" | "sub_activity_name" | "sub_activity_key" | "registration_cutoff_at" | "deadline_rule" | "deadline_offset_hours">;
 
 type IntervalGeneratorDraft = {
   startTime: string;
@@ -58,11 +58,27 @@ function dateTimeForSession(sessionDate: string, time: string) {
   return new Date(hongKongSessionIso(sessionDate, time));
 }
 
+function calculatedCutoff(startAt: string, rule: DeadlineRule, customHours: number, fixed: string | null, globalDeadline: string): string {
+  if (rule === "global") return globalDeadline;
+  if (rule === "fixed") return fixed || globalDeadline;
+  const hours = rule === "day_before" ? 24 : rule === "hours_12" ? 12 : rule === "hours_6" ? 6 : customHours;
+  return new Date(new Date(startAt).getTime() - hours * 3600000).toISOString();
+}
+
+function hongKongDateTimeInput(value?: string | null) {
+  if (!value) return "";
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong", year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hour12:false }).formatToParts(new Date(value));
+  const part = (type: string) => parts.find((item) => item.type === type)?.value || "00";
+  return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
+}
+
+function fixedHongKongIso(value: string) { return new Date(`${value}:00+08:00`).toISOString(); }
+
 function defaultSession(): SessionDraft {
   const date = new Date();
   date.setDate(date.getDate() + 14);
   const sessionDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
-  return { id: crypto.randomUUID(), session_date: sessionDate, start_at: hongKongSessionIso(sessionDate, "10:00"), end_at: hongKongSessionIso(sessionDate, "12:00"), capacity: 20, confirmed_count: 0, sort_order: 0, is_active: true, sub_activity_name: "", sub_activity_key: null };
+  return { id: crypto.randomUUID(), session_date: sessionDate, start_at: hongKongSessionIso(sessionDate, "10:00"), end_at: hongKongSessionIso(sessionDate, "12:00"), capacity: 20, confirmed_count: 0, sort_order: 0, is_active: true, sub_activity_name: "", sub_activity_key: null, deadline_rule: "global", deadline_offset_hours: 24, registration_cutoff_at: null };
 }
 
 function createStableClientId() {
@@ -98,6 +114,10 @@ export function AdminEventForm({ event, forceMulti = false, forceMode }: { event
   const [externalRegistration, setExternalRegistration] = useState(Boolean(event?.external_registration));
   const activeModeSessions = useMemo(() => sessions.filter((item) => subActivityMode ? Boolean(String(item.sub_activity_key || "").trim()) : !String(item.sub_activity_key || "").trim()), [sessions, subActivityMode]);
   const totalSessionCapacity = useMemo(() => activeModeSessions.reduce((sum, item) => sum + Number(item.capacity || 0), 0), [activeModeSessions]);
+  const [flexibleDeadline, setFlexibleDeadline] = useState(Boolean(event?.flexible_deadline_enabled));
+  const [bulkDeadlineRule, setBulkDeadlineRule] = useState<DeadlineRule>("day_before");
+  const [bulkDeadlineHours, setBulkDeadlineHours] = useState(24);
+  const [dateFixedDeadlines, setDateFixedDeadlines] = useState<Record<string,string>>({});
   const [maxSubActivitySelections, setMaxSubActivitySelections] = useState(Number(event?.max_sub_activity_selections || 1));
   const [inviteCode, setInviteCode] = useState("");
   const [emailRequired, setEmailRequired] = useState(Boolean(event?.email_required));
@@ -180,6 +200,32 @@ export function AdminEventForm({ event, forceMulti = false, forceMode }: { event
 
   function updateSession(index: number, patch: Partial<SessionDraft>) {
     setSessions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item));
+  }
+
+  function applyDeadlineRule(sessionIds: string[], rule: DeadlineRule, hours = bulkDeadlineHours) {
+    setSessions((current) => current.map((item) => sessionIds.includes(item.id) ? { ...item, deadline_rule: rule, deadline_offset_hours: hours, registration_cutoff_at: rule === "fixed" ? item.registration_cutoff_at : null } : item));
+  }
+
+  function applyFixedDateCutoff(sessionIds: string[], value: string) {
+    if (!value) { setError("請先設定截止日期及時間"); return; }
+    const cutoff = fixedHongKongIso(value);
+    setSessions((current) => current.map((item) => sessionIds.includes(item.id) ? {
+      ...item, deadline_rule: "fixed", registration_cutoff_at: cutoff
+    } : item));
+    setError("");
+  }
+
+  function deadlineEditor(session: SessionDraft) {
+    const index = sessions.findIndex((item) => item.id === session.id);
+    const rule: DeadlineRule = session.deadline_rule || "global";
+    return <div className="flex-deadline-session-editor">
+      <label className="field"><span>此時段截止規則</span><select value={rule} onChange={(e) => updateSession(index, { deadline_rule: e.target.value as DeadlineRule, registration_cutoff_at: e.target.value === "fixed" ? (session.registration_cutoff_at || new Date(new Date(session.start_at).getTime() - 86400000).toISOString()) : null })}>
+        <option value="global">沿用統一截止</option><option value="day_before">開始前一日（24小時）</option><option value="hours_12">開始前 12 小時</option><option value="hours_6">開始前 6 小時</option><option value="custom_hours">自訂提前小時</option><option value="fixed">指定截止日期及時間</option>
+      </select></label>
+      {rule === "custom_hours" && <label className="field"><span>開始前（小時）</span><input type="number" min="0.25" step="0.25" max="8760" value={session.deadline_offset_hours || 24} onChange={(e)=>updateSession(index,{deadline_offset_hours:Number(e.target.value)})}/></label>}
+      {rule === "fixed" && <label className="field"><span>個別截止日期及時間</span><input type="datetime-local" required value={hongKongDateTimeInput(session.registration_cutoff_at || new Date(new Date(session.start_at).getTime()-86400000).toISOString())} onChange={(e)=>{if(e.target.value) updateSession(index,{registration_cutoff_at:fixedHongKongIso(e.target.value)})}}/></label>}
+      <small>此時段開始：{hongKongDateTimeInput(session.start_at).replace("T"," ")}</small>
+    </div>;
   }
 
   function removeSession(index: number) {
@@ -463,6 +509,9 @@ export function AdminEventForm({ event, forceMulti = false, forceMode }: { event
       is_active: session.is_active,
       sub_activity_name: subActivityMode ? String(session.sub_activity_name || "").trim() : null,
       sub_activity_key: subActivityMode ? String(session.sub_activity_key || "").trim() : null,
+      registration_cutoff_at: flexibleDeadline ? calculatedCutoff(session.start_at, session.deadline_rule || "global", Number(session.deadline_offset_hours || 24), session.registration_cutoff_at || null, new Date(value("registration_deadline")).toISOString()) : null,
+      deadline_rule: session.deadline_rule || "global",
+      deadline_offset_hours: Number(session.deadline_offset_hours || 24),
     }));
     const invalidSession = normalizedSessions.find((item) => new Date(item.end_at).getTime() <= new Date(item.start_at).getTime());
     if (invalidSession) {
@@ -472,7 +521,15 @@ export function AdminEventForm({ event, forceMulti = false, forceMode }: { event
     }
     const sortedStarts = normalizedSessions.map((item) => item.start_at).sort();
     const sortedEnds = normalizedSessions.map((item) => item.end_at).sort();
-    const registrationDeadlineIso = new Date(value("registration_deadline")).toISOString();
+    const originalDeadlineIso = new Date(value("registration_deadline")).toISOString();
+    const effectiveCutoff = (session: SessionDraft) => flexibleDeadline
+      ? calculatedCutoff(session.start_at, session.deadline_rule || "global", Number(session.deadline_offset_hours || 24), session.registration_cutoff_at || null, originalDeadlineIso)
+      : null;
+    const invalidCutoff = modeSessions.find((session) => { const cutoff=effectiveCutoff(session); return cutoff && new Date(cutoff).getTime() > new Date(session.start_at).getTime(); });
+    if (invalidCutoff) { setError(`時段 ${invalidCutoff.session_date} 的截止時間不可遲於開始時間。`); setSaving(false); return; }
+    const registrationDeadlineIso = flexibleDeadline && isStructuredMode && sortedStarts.length && new Date(originalDeadlineIso).getTime() > new Date(sortedStarts[0]).getTime()
+      ? sortedStarts[0]
+      : originalDeadlineIso;
     const draftFallbackStart = event?.start_at ? new Date(event.start_at).toISOString() : new Date(new Date(registrationDeadlineIso).getTime() + 60_000).toISOString();
     const draftFallbackEnd = event?.end_at ? new Date(event.end_at).toISOString() : new Date(new Date(draftFallbackStart).getTime() + 60 * 60_000).toISOString();
     const startAtIso = isStructuredMode ? (sortedStarts[0] || draftFallbackStart) : new Date(value("start_at")).toISOString();
@@ -502,6 +559,8 @@ export function AdminEventForm({ event, forceMulti = false, forceMode }: { event
       end_at: endAtIso,
       registration_start_at: registrationStartAtIso,
       registration_deadline: registrationDeadlineIso,
+      flexible_deadline_enabled: flexibleDeadline && isStructuredMode,
+      flexible_default_deadline: flexibleDeadline && isStructuredMode ? originalDeadlineIso : null,
       capacity: isStructuredMode ? Math.max(1, totalSessionCapacity) : Number(form.get("capacity")),
       status: value("status"),
       registration_methods: methods,
@@ -539,6 +598,9 @@ export function AdminEventForm({ event, forceMulti = false, forceMode }: { event
           capacity: Number(session.capacity),
           sort_order: sessionIndex,
           is_active: session.is_active,
+          registration_cutoff_at: flexibleDeadline ? effectiveCutoff(session) : null,
+          deadline_rule: session.deadline_rule || "global",
+          deadline_offset_hours: Number(session.deadline_offset_hours || 24),
         })),
       })) : [],
       sessions: isMulti ? normalizedSessions : [],
@@ -650,8 +712,16 @@ export function AdminEventForm({ event, forceMulti = false, forceMode }: { event
             </div>
           </div>
           <label className="field"><span>指定開始報名時間</span><input name="registration_start_at" type="datetime-local" required={registrationStartMode === "scheduled"} disabled={registrationStartMode === "immediate"} defaultValue={localInput(event?.registration_start_at)} /></label>
-          <label className="field"><span>截止報名時間 *</span><input name="registration_deadline" type="datetime-local" required defaultValue={localInput(event?.registration_deadline)} /></label>
+          <label className="field"><span>截止報名時間 *</span><input name="registration_deadline" type="datetime-local" required defaultValue={hongKongDateTimeInput(event?.flexible_default_deadline || event?.registration_deadline)} /></label>
           {!isStructuredMode && <label className="field"><span>人數上限 *</span><input name="capacity" type="number" min={Math.max(1, event?.confirmed_count || 0)} required defaultValue={event?.capacity || 50} /><small>{event ? `目前已確認 ${event.confirmed_count} 人；可增加名額，最低不可少於 ${event.confirmed_count} 人。` : "設定活動可接受的正選人數。"}</small></label>}
+          {isStructuredMode && !externalRegistration && <div className="field field-full flexible-deadline-settings">
+            <label className="field checkbox-field"><input type="checkbox" checked={flexibleDeadline} onChange={(e)=>setFlexibleDeadline(e.target.checked)} /><span><strong>啟用彈性截止報名</strong><small>每個日期／時段可獨立截止；停用則使用上方統一截止時間。</small></span></label>
+            {flexibleDeadline && <div className="flex-deadline-bulk">
+              <strong>批量設定所有時段</strong><select value={bulkDeadlineRule} onChange={(e)=>setBulkDeadlineRule(e.target.value as DeadlineRule)}><option value="global">沿用統一截止</option><option value="day_before">開始前一日</option><option value="hours_12">開始前12小時</option><option value="hours_6">開始前6小時</option><option value="custom_hours">自訂提前時間</option></select>
+              {bulkDeadlineRule==="custom_hours" && <label>提前小時 <input type="number" min="0.25" step="0.25" value={bulkDeadlineHours} onChange={(e)=>setBulkDeadlineHours(Number(e.target.value))}/></label>}
+              <button type="button" className="button button-secondary button-small" onClick={()=>applyDeadlineRule(activeModeSessions.map((item)=>item.id),bulkDeadlineRule)}>套用至所有時段</button>
+            </div>}
+          </div>}
           {subActivityMode && <div className="field field-full sub-activity-mode-settings">
             <div className="notice notice-info"><CalendarDays /><div><strong>子活動模式</strong><span>此模式使用獨立子活動及子活動時段，不會讀取或修改普通多時段資料。</span></div></div>
             <label className="field"><span>每人最多可報名子活動數目 *</span><input type="number" min={1} max={50} value={maxSubActivitySelections} onChange={(e)=>setMaxSubActivitySelections(Math.max(1,Math.min(50,Number(e.target.value)||1)))} /><small>系統會阻止同一報名內時間互相重疊的子活動。</small></label>
@@ -677,6 +747,7 @@ export function AdminEventForm({ event, forceMulti = false, forceMode }: { event
                   <div><CalendarDays /><label className="field sub-activity-title-field"><span>子活動 {activityIndex + 1} 名稱 *</span><input value={activity.name} onChange={(e)=>renameSubActivity(activity.id,e.target.value)} placeholder="例如：禪繞畫工作坊" required /></label>{activityName && <strong>總名額 {activityCapacity} 人</strong>}</div>
                   <div><label className="sub-activity-overlap-exempt"><input type="checkbox" checked={Boolean(activity.overlap_exempt)} onChange={(e)=>setSubActivities((current)=>current.map((item)=>item.id===activity.id?{...item,overlap_exempt:e.target.checked}:item))}/><span><strong>時間重疊豁免</strong><small>啟用後，此子活動可與其他已選子活動時段重疊。</small></span></label><button type="button" className="button button-secondary button-small" onClick={()=>addSubActivitySession(activity)} disabled={!activityName}><Plus />新增時段</button><button type="button" className="icon-button danger" onClick={()=>removeSubActivity(activity.id)} disabled={subActivities.length===1}><Trash2 /></button></div>
                 </header>
+                {flexibleDeadline && activitySessions.length>0 && <div className="flex-deadline-bulk"><span>套用至此子活動：</span><button type="button" className="button button-secondary button-small" onClick={()=>applyDeadlineRule(activitySessions.map((item)=>item.id),bulkDeadlineRule)}>全部時段</button>{[...new Set(activitySessions.map((item)=>item.session_date))].map((day)=><button type="button" className="button button-secondary button-small" key={day} onClick={()=>applyDeadlineRule(activitySessions.filter((item)=>item.session_date===day).map((item)=>item.id),bulkDeadlineRule)}>{day}</button>)}{[...new Set(activitySessions.map((item)=>item.session_date))].map((day)=><label key={`fixed-${activity.id}-${day}`}>{day} 指定截止 <input type="datetime-local" value={dateFixedDeadlines[`${activity.id}:${day}`] || ""} onChange={(e)=>setDateFixedDeadlines((current)=>({...current,[`${activity.id}:${day}`]:e.target.value}))}/><button type="button" className="button button-secondary button-small" onClick={()=>applyFixedDateCutoff(activitySessions.filter((item)=>item.session_date===day).map((item)=>item.id),dateFixedDeadlines[`${activity.id}:${day}`] || "")}>套用</button></label>)}</div>}
                 {activitySessions.length === 0 ? <div className="empty-session-drop"><Clock3 /><span>子活動已建立。你可以按「新增時段」設定日期、時間及人數；如暫時未設定時段，可先以「草稿」儲存。</span></div> : <div className="date-session-editor-list">
                   {activitySessions.map((session, sessionIndex) => {
                     const index = sessions.findIndex((item)=>item.id===session.id);
@@ -688,6 +759,7 @@ export function AdminEventForm({ event, forceMulti = false, forceMode }: { event
                       <label className="field"><span>人數上限 *</span><input type="number" min={Math.max(1,session.confirmed_count||0)} value={session.capacity} onChange={(e)=>updateSession(index,{capacity:Number(e.target.value)})} required /><small>{event?`已確認 ${session.confirmed_count||0} 人；可增加名額。`:"此時段正選名額"}</small></label>
                       <label className="field checkbox-field"><input type="checkbox" checked={session.is_active} onChange={(e)=>updateSession(index,{is_active:e.target.checked})} /><span>開放</span></label>
                       <button type="button" className="icon-button danger" onClick={()=>removeSession(index)} disabled={Number(session.confirmed_count||0)>0}><Trash2 /></button>
+                      {flexibleDeadline && deadlineEditor(session)}
                     </section>;
                   })}
                 </div>}
@@ -701,9 +773,9 @@ export function AdminEventForm({ event, forceMulti = false, forceMode }: { event
               const dateSessions = sessions.filter((item) => !String(item.sub_activity_key || "").trim() && item.session_date === sessionDate).sort((a,b)=>a.start_at.localeCompare(b.start_at));
               const dateCapacity = dateSessions.reduce((sum,item)=>sum+Number(item.capacity||0),0);
               return <article className="multi-date-editor-card" key={sessionDate}>
-                <header className="multi-date-editor-header"><div><CalendarDays /><label><span>活動日期 {dateIndex + 1}</span><input type="date" value={sessionDate} onChange={(e)=>updateDate(sessionDate,e.target.value)} required /></label><strong>當日總名額 {dateCapacity} 人</strong></div><div><button type="button" className="button button-secondary button-small" onClick={()=>addSessionForDate(sessionDate)}><Plus />新增時段</button><button type="button" className="icon-button danger" onClick={()=>removeDate(sessionDate)} disabled={sessionDates.length===1}><Trash2 /></button></div></header>
+                <header className="multi-date-editor-header"><div><CalendarDays /><label><span>活動日期 {dateIndex + 1}</span><input type="date" value={sessionDate} onChange={(e)=>updateDate(sessionDate,e.target.value)} required /></label><strong>當日總名額 {dateCapacity} 人</strong>{flexibleDeadline && <div className="flex-date-deadline-group"><button type="button" className="button button-secondary button-small" onClick={()=>applyDeadlineRule(dateSessions.map((item)=>item.id),bulkDeadlineRule)}>套用批量規則至此日期</button><label>此日指定截止 <input type="datetime-local" value={dateFixedDeadlines[sessionDate] || ""} onChange={(e)=>setDateFixedDeadlines((current)=>({...current,[sessionDate]:e.target.value}))}/></label><button type="button" className="button button-secondary button-small" onClick={()=>applyFixedDateCutoff(dateSessions.map((item)=>item.id),dateFixedDeadlines[sessionDate] || "")}>套用此日期截止</button></div>}</div><div><button type="button" className="button button-secondary button-small" onClick={()=>addSessionForDate(sessionDate)}><Plus />新增時段</button><button type="button" className="icon-button danger" onClick={()=>removeDate(sessionDate)} disabled={sessionDates.length===1}><Trash2 /></button></div></header>
                 {(() => { const generator=getIntervalGenerator(sessionDate,dateSessions); const savedBlocks=inferIntervalBlocks(dateSessions); const duration=Math.max(0,timeToMinutes(generator.endTime)-timeToMinutes(generator.startTime)); const slotCount=generator.intervalMinutes>0&&duration>0&&duration%generator.intervalMinutes===0?duration/generator.intervalMinutes:0; return <div className="interval-session-generator"><div className="interval-session-generator-heading"><div><Clock3 /><span><strong>按節數間隔快速產生時段</strong><small>同一日可重複使用不同設定，例如 12:00–14:00 每 15 分鐘，再設定 14:00–16:00 每 30 分鐘。</small></span></div>{slotCount>0&&<b>將產生 {slotCount} 節</b>}</div>{event&&savedBlocks.length>0&&<div className="saved-interval-blocks"><strong>目前已儲存的節數設定</strong><div>{savedBlocks.map((block,blockIndex)=><button type="button" key={`${block.startTime}-${block.endTime}-${blockIndex}`} className="saved-interval-block" onClick={()=>updateIntervalGenerator(sessionDate,dateSessions,{startTime:block.startTime,endTime:block.endTime,intervalMinutes:block.intervalMinutes,capacity:block.capacity})}><span>{block.startTime}–{block.endTime}</span><small>每 {block.intervalMinutes} 分鐘 · {block.slotCount} 節 · 每節 {block.capacity} 人</small></button>)}</div><small>點擊任何一組即可載入到下方修改。</small></div>}<div className="interval-session-generator-grid"><label className="field"><span>開始時間</span><input type="time" value={generator.startTime} onChange={(e)=>updateIntervalGenerator(sessionDate,dateSessions,{startTime:e.target.value})}/></label><label className="field"><span>結束時間</span><input type="time" value={generator.endTime} onChange={(e)=>updateIntervalGenerator(sessionDate,dateSessions,{endTime:e.target.value})}/></label><label className="field"><span>節數間隔（分鐘）</span><input type="number" min={1} max={720} step={1} value={generator.intervalMinutes} onChange={(e)=>updateIntervalGenerator(sessionDate,dateSessions,{intervalMinutes:Number(e.target.value)})}/></label><label className="field"><span>每節名額</span><input type="number" min={1} max={100000} step={1} value={generator.capacity} onChange={(e)=>updateIntervalGenerator(sessionDate,dateSessions,{capacity:Number(e.target.value)})}/></label><button type="button" className="button button-primary interval-generate-button" onClick={()=>generateIntervalSessions(sessionDate,dateSessions)}><Plus />產生時段</button></div></div>; })()}
-                <div className="date-session-editor-list">{dateSessions.map((session,sessionIndex)=>{const index=sessions.findIndex((item)=>item.id===session.id);return <section className="date-session-editor-row" key={session.id}><strong>時段 {sessionIndex+1}</strong><label className="field"><span>開始時間 *</span><input type="time" value={hongKongTime(session.start_at)} onChange={(e)=>updateSession(index,{start_at:hongKongSessionIso(session.session_date,e.target.value)})} required /></label><label className="field"><span>結束時間 *</span><input type="time" value={hongKongTime(session.end_at)} onChange={(e)=>updateSession(index,{end_at:hongKongSessionIso(session.session_date,e.target.value)})} required /></label><label className="field"><span>人數上限 *</span><input type="number" min={Math.max(1,session.confirmed_count||0)} value={session.capacity} onChange={(e)=>updateSession(index,{capacity:Number(e.target.value)})} required /></label><label className="field checkbox-field"><input type="checkbox" checked={session.is_active} onChange={(e)=>updateSession(index,{is_active:e.target.checked})}/><span>開放</span></label><button type="button" className="icon-button danger" onClick={()=>removeSession(index)} disabled={activeModeSessions.length===1||dateSessions.length===1}><Trash2 /></button></section>})}</div>
+                <div className="date-session-editor-list">{dateSessions.map((session,sessionIndex)=>{const index=sessions.findIndex((item)=>item.id===session.id);return <section className="date-session-editor-row" key={session.id}><strong>時段 {sessionIndex+1}</strong><label className="field"><span>開始時間 *</span><input type="time" value={hongKongTime(session.start_at)} onChange={(e)=>updateSession(index,{start_at:hongKongSessionIso(session.session_date,e.target.value)})} required /></label><label className="field"><span>結束時間 *</span><input type="time" value={hongKongTime(session.end_at)} onChange={(e)=>updateSession(index,{end_at:hongKongSessionIso(session.session_date,e.target.value)})} required /></label><label className="field"><span>人數上限 *</span><input type="number" min={Math.max(1,session.confirmed_count||0)} value={session.capacity} onChange={(e)=>updateSession(index,{capacity:Number(e.target.value)})} required /></label><label className="field checkbox-field"><input type="checkbox" checked={session.is_active} onChange={(e)=>updateSession(index,{is_active:e.target.checked})}/><span>開放</span></label><button type="button" className="icon-button danger" onClick={()=>removeSession(index)} disabled={activeModeSessions.length===1||dateSessions.length===1}><Trash2 /></button>{flexibleDeadline && deadlineEditor(session)}</section>})}</div>
               </article>;
             })}
           </div>

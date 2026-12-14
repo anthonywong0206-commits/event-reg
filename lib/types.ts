@@ -20,6 +20,8 @@ export interface SubActivityDefinition {
   name: string;
 }
 
+export type DeadlineRule = "global" | "day_before" | "hours_12" | "hours_6" | "custom_hours" | "fixed";
+
 export interface SubActivitySessionRecord {
   id: string;
   event_id: string;
@@ -31,6 +33,9 @@ export interface SubActivitySessionRecord {
   confirmed_count: number;
   sort_order: number;
   is_active: boolean;
+  registration_cutoff_at?: string | null;
+  deadline_rule?: DeadlineRule;
+  deadline_offset_hours?: number | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -60,6 +65,9 @@ export interface EventSessionRecord {
   sub_activity_name?: string | null;
   sub_activity_key?: string | null;
   sub_activity_overlap_exempt?: boolean;
+  registration_cutoff_at?: string | null;
+  deadline_rule?: DeadlineRule;
+  deadline_offset_hours?: number | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -78,6 +86,8 @@ export interface EventRecord {
   end_at: string;
   registration_start_at: string;
   registration_deadline: string;
+  flexible_deadline_enabled?: boolean;
+  flexible_default_deadline?: string | null;
   capacity: number;
   confirmed_count: number;
   status: EventStatus;

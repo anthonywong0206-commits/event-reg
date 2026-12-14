@@ -54,10 +54,16 @@ const eventSessionSchema = z.object({
   is_active: z.boolean().default(true),
   sub_activity_name: z.string().trim().max(160).nullable().optional(),
   sub_activity_key: z.string().trim().max(120).nullable().optional(),
+  registration_cutoff_at: z.iso.datetime().nullable().optional(),
+  deadline_rule: z.enum(["global","day_before","hours_12","hours_6","custom_hours","fixed"]).default("global"),
+  deadline_offset_hours: z.coerce.number().min(0.25).max(8760).nullable().optional(),
 }).refine((data) => new Date(data.end_at) > new Date(data.start_at), { message: "時段結束時間必須遲於開始時間", path: ["end_at"] });
 
 
 const subActivitySessionSchema = z.object({
+  registration_cutoff_at: z.iso.datetime().nullable().optional(),
+  deadline_rule: z.enum(["global","day_before","hours_12","hours_6","custom_hours","fixed"]).default("global"),
+  deadline_offset_hours: z.coerce.number().min(0.25).max(8760).nullable().optional(),
   id: z.uuid(),
   session_date: z.string().min(10),
   start_at: z.iso.datetime(),
@@ -107,6 +113,8 @@ export const eventSchema = z
     end_at: z.iso.datetime(),
     registration_start_at: z.iso.datetime(),
     registration_deadline: z.iso.datetime(),
+    flexible_deadline_enabled: z.boolean().default(false),
+    flexible_default_deadline: z.iso.datetime().nullable().optional(),
     capacity: z.coerce.number().int().min(1).max(100000),
     status: z.enum(["draft", "published", "cancelled"]),
     registration_methods: z.array(z.enum(["online", "in_person"])).min(1),
@@ -161,7 +169,7 @@ export const eventSchema = z
     message: "截止報名時間必須早於或等於活動開始時間",
     path: ["registration_deadline"],
   })
-  .refine((data) => data.event_mode !== "multi_session" || data.sessions.every((session) => new Date(data.registration_deadline) <= new Date(session.start_at)), {
+  .refine((data) => data.event_mode !== "multi_session" || (data.flexible_deadline_enabled ? data.sessions.every((session) => Boolean(session.registration_cutoff_at) && new Date(session.registration_cutoff_at!) <= new Date(session.start_at)) : data.sessions.every((session) => new Date(data.registration_deadline) <= new Date(session.start_at))), {
     message: "截止報名時間必須早於所有活動時段",
     path: ["registration_deadline"],
   })
@@ -169,7 +177,7 @@ export const eventSchema = z
     message: "公開子活動模式最少需要一個可報名時段",
     path: ["sub_activities"],
   })
-  .refine((data) => data.event_mode !== "sub_activity" || data.sub_activities.flatMap((item) => item.sessions).every((session) => new Date(data.registration_deadline) <= new Date(session.start_at)), {
+  .refine((data) => data.event_mode !== "sub_activity" || (data.flexible_deadline_enabled ? data.sub_activities.flatMap((item) => item.sessions).every((session) => Boolean(session.registration_cutoff_at) && new Date(session.registration_cutoff_at!) <= new Date(session.start_at)) : data.sub_activities.flatMap((item) => item.sessions).every((session) => new Date(data.registration_deadline) <= new Date(session.start_at))), {
     message: "截止報名時間必須早於所有子活動時段",
     path: ["registration_deadline"],
   })

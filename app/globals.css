@@ -1142,3 +1142,14 @@ html[data-mobile-layout="true"] .mobile-home-top-tabs { display: grid; }
 .clear-registrations-confirm-text{margin:0 0 20px;line-height:1.75}
 .clear-registrations-error{color:#b42318;font-weight:600;margin:8px 0 12px}
 @media(max-width:640px){.clear-registrations-modal{padding:18px}.clear-registrations-modal .admin-modal-actions{display:flex;flex-wrap:wrap}}
+
+/* Flexible deadline settings: isolated from ordinary event form */
+.flexible-deadline-settings{padding:16px;border:1px solid var(--border-color,#d9e2e7);border-radius:12px}
+.flex-deadline-bulk{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 0}
+.flex-deadline-bulk select,.flex-deadline-bulk input{padding:8px;border:1px solid #cbd5e1;border-radius:6px}
+.flex-deadline-bulk input{max-width:105px}
+.flex-deadline-session-editor{display:flex;flex-wrap:wrap;align-items:end;gap:8px;padding:12px;margin-top:8px;border-radius:10px;background:rgba(125,145,170,.09);width:100%;grid-column:1/-1}
+.flex-deadline-session-editor .field{min-width:200px;max-width:350px}
+.flex-deadline-session-editor small{font-size:12px;opacity:.7}
+
+.flex-date-deadline-group{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.flex-date-deadline-group input{padding:7px;border-radius:7px;border:1px solid #cbd5e1}

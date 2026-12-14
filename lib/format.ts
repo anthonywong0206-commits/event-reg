@@ -57,7 +57,10 @@ export function isRegistrationClosed(event: Pick<EventRecord, "registration_dead
 export function eventRegistrationState(event: EventRecord): EventRegistrationState {
   if (event.status !== "published") return "closed";
   if (isRegistrationNotStarted(event)) return "upcoming";
-  if (isRegistrationClosed(event)) return "closed";
+  if (event.flexible_deadline_enabled && (event.is_multi_session || event.sub_activity_mode)) {
+    const available = (event.sessions || []).some((session) => session.is_active && new Date(session.start_at).getTime() > Date.now() && new Date(session.registration_cutoff_at || event.registration_deadline).getTime() > Date.now());
+    if (!available) return "closed";
+  } else if (isRegistrationClosed(event)) return "closed";
   if (event.external_registration) return "open";
   if (event.confirmed_count >= event.capacity) return event.accepts_waitlist ? "waitlist" : "full";
   return "open";

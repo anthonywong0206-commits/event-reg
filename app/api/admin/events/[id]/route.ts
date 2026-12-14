@@ -63,6 +63,9 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
         is_active: session.is_active,
         sub_activity_name: null,
         sub_activity_key: null,
+        registration_cutoff_at: session.registration_cutoff_at ?? null,
+        deadline_rule: session.deadline_rule,
+        deadline_offset_hours: session.deadline_offset_hours,
       }));
       const result = await admin.rpc("replace_event_sessions_safe", { p_event_id: id, p_sessions: activePayload });
       if (result.error) {

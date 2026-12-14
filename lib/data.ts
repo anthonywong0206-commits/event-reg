@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { EventRecord, EventSessionRecord, RegistrationRecord, SubActivityRecord } from "@/lib/types";
 
-const PUBLIC_EVENT_SELECT = "id,slug,title,subtitle,summary,description,category,location,address,start_at,end_at,registration_start_at,registration_deadline,capacity,confirmed_count,status,registration_methods,hero_image_url,poster_image_url,contact_name,contact_phone,contact_address,is_featured,accepts_waitlist,registration_visibility,external_registration,external_registration_url,external_registration_organization,email_required,notes_required,custom_registration_fields,event_mode,is_multi_session,sub_activity_mode,max_sub_activity_selections,created_at,updated_at,sessions:event_sessions(*),sub_activities:event_sub_activities(*,sessions:event_sub_activity_sessions(*))";
+const PUBLIC_EVENT_SELECT = "id,slug,title,subtitle,summary,description,category,location,address,start_at,end_at,registration_start_at,registration_deadline,flexible_deadline_enabled,flexible_default_deadline,capacity,confirmed_count,status,registration_methods,hero_image_url,poster_image_url,contact_name,contact_phone,contact_address,is_featured,accepts_waitlist,registration_visibility,external_registration,external_registration_url,external_registration_organization,email_required,notes_required,custom_registration_fields,event_mode,is_multi_session,sub_activity_mode,max_sub_activity_selections,created_at,updated_at,sessions:event_sessions(*),sub_activities:event_sub_activities(*,sessions:event_sub_activity_sessions(*))";
 
 function resolveEventMode(event: Partial<EventRecord>) {
   if (event.event_mode) return event.event_mode;
@@ -29,6 +29,9 @@ function projectSubActivitySessions(event: EventRecord): EventSessionRecord[] {
     sub_activity_name: activity.name,
     sub_activity_key: activity.id,
     sub_activity_overlap_exempt: Boolean(activity.overlap_exempt),
+    registration_cutoff_at: session.registration_cutoff_at,
+    deadline_rule: session.deadline_rule,
+    deadline_offset_hours: session.deadline_offset_hours,
     created_at: session.created_at,
     updated_at: session.updated_at,
   })));
